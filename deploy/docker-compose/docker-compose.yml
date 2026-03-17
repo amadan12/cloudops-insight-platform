@@ -1,0 +1,71 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: cloudops-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cloudops
+      POSTGRES_PASSWORD: cloudops
+      POSTGRES_DB: cloudops
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cloudops -d cloudops -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ../../backend-api
+    container_name: cloudops-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://cloudops:cloudops@db:5432/cloudops
+      USE_LOCAL_QUEUE: "true"
+      LOCAL_QUEUE_FILE: /shared/local_jobs_queue.jsonl
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - local-queue:/shared
+
+  worker:
+    build:
+      context: ../../worker
+    container_name: cloudops-worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://cloudops:cloudops@db:5432/cloudops
+      USE_LOCAL_QUEUE: "true"
+      LOCAL_QUEUE_FILE: /shared/local_jobs_queue.jsonl
+      LOCAL_QUEUE_SEEN_FILE: /shared/local_jobs_seen.txt
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    volumes:
+      - local-queue:/shared
+
+  frontend:
+    build:
+      context: ../../frontend
+    container_name: cloudops-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+    ports:
+      - "3000:80"
+
+volumes:
+  postgres-data:
+  local-queue:
